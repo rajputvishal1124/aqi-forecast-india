@@ -1,0 +1,35 @@
+# Every hour: pull new data -> issue forecasts -> score old forecasts.
+name: hourly-pipeline
+on:
+  schedule:
+    - cron: "17 * * * *"   # minute 17, not :00 (GitHub's busiest minute, runs get delayed)
+  workflow_dispatch:
+    inputs:
+      past_days:
+        description: "Days to (re)load. Use 92 for the first backfill."
+        default: "2"
+
+concurrency:
+  group: aqi-db-writes
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m aqi.db init
+      - name: Ingest Open-Meteo (rolling window, upsert)
+        run: python -m aqi.ingest --past-days ${{ github.event.inputs.past_days || '2' }}
+      - name: Issue forecasts (champion + baselines + CAMS)
+        run: python -m aqi.predict
+      - name: Score forecasts whose hour has passed
+        run: python -m aqi.score

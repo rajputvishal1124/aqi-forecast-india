@@ -1,0 +1,62 @@
+# Daily (02:10 IST): AI watchdog agent checks health + accuracy and may REQUEST
+# a retrain; training runs only if the request passed the code-side check.
+# Sundays: always retrain + build the weekly Excel report.
+name: daily-agent-train-report
+on:
+  schedule:
+    - cron: "40 20 * * *"
+  workflow_dispatch:
+    inputs:
+      force_train:
+        description: "Retrain now"
+        type: boolean
+        default: false
+
+concurrency:
+  group: aqi-db-writes
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # to commit the new champion model files
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_BASE_URL: ${{ vars.LLM_BASE_URL || 'https://api.groq.com/openai/v1' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'llama-3.3-70b-versatile' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Watchdog agent
+        run: python -m aqi.agent watchdog
+      - name: Train (weekly, forced, or if the agent's request was accepted)
+        run: |
+          if [ "$(date -u +%u)" = "7" ] || [ "${{ github.event.inputs.force_train }}" = "true" ]; then
+            python -m aqi.train
+          else
+            python -m aqi.train --if-requested
+          fi
+      - name: Commit new champion models
+        run: |
+          git config user.name "aqi-pipeline-bot"
+          git config user.email "aqi-pipeline-bot@users.noreply.github.com"
+          git add models/*.joblib 2>/dev/null || true
+          git diff --cached --quiet || (git commit -m "Update champion models" && git push)
+      - name: Weekly Excel report (Sundays, or when run by hand)
+        run: |
+          if [ "$(date -u +%u)" = "7" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python -m aqi.report_excel
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aqi-report
+          path: reports/*.xlsx
+          if-no-files-found: ignore

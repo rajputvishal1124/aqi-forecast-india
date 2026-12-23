@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+reports/
+.streamlit/secrets.toml
+
+/aqi-forecast-india/
+/aqi-forecast-india.zip
+.venv/
+.env
